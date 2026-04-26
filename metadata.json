@@ -1,0 +1,6 @@
+{
+  "name": "VaultMaster",
+  "description": "Secure local-first password manager with Electron desktop support and Excel/CSV data management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
