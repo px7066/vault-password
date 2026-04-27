@@ -35,16 +35,17 @@ var import_http = require("http");
 var app = (0, import_express.default)();
 var httpServer = (0, import_http.createServer)(app);
 var port = 3e3;
-var upload = (0, import_multer.default)({ dest: "temp_uploads/" });
-if (!import_fs.default.existsSync("temp_uploads")) {
-  import_fs.default.mkdirSync("temp_uploads");
+var tempUploadsDir = import_path.default.join(import_os.default.tmpdir(), "vaultmaster_uploads");
+if (!import_fs.default.existsSync(tempUploadsDir)) {
+  import_fs.default.mkdirSync(tempUploadsDir, { recursive: true });
 }
+var upload = (0, import_multer.default)({ dest: tempUploadsDir });
 var getLocalWorkspacePath = () => {
   const desktopPath = import_path.default.join(import_os.default.homedir(), "Desktop");
   if (import_fs.default.existsSync(desktopPath)) {
     return desktopPath;
   }
-  return import_path.default.join(process.cwd(), "temp_uploads");
+  return tempUploadsDir;
 };
 app.use((0, import_cors.default)());
 app.use(import_express.default.json());

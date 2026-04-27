@@ -7,7 +7,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 850,
-    icon: path.join(__dirname, 'public', 'icon.svg'),
+    icon: path.join(__dirname, 'dist', 'icon.png'),
     titleBarStyle: 'hidden',
     title: 'VaultMaster',
     webPreferences: {
@@ -20,6 +20,14 @@ function createWindow() {
   mainWindow.setMenuBarVisibility(false);
   Menu.setApplicationMenu(null);
 
+  // Allow F12 to toggle DevTools
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.key === 'F12') {
+      mainWindow.webContents.toggleDevTools();
+      event.preventDefault();
+    }
+  });
+
   // In production, load the built index.html. In dev, use the vite server port.
   const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production';
   
@@ -29,6 +37,7 @@ function createWindow() {
   } else {
     // Start the bundled express server
     try {
+      process.env.NODE_ENV = 'production';
       require('./server.cjs');
       // Give it a moment to start, then load
       setTimeout(() => {

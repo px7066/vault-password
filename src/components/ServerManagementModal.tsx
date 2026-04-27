@@ -4,11 +4,12 @@ import axios from 'axios';
 import { 
   X, Terminal as TerminalIcon, Folder, Upload, Download, RefreshCw, 
   File as FileIcon, Loader2, Play, ChevronLeft, ChevronRight, Trash2, ArrowLeftRight,
-  CheckCircle2, XCircle
+  CheckCircle2, XCircle, Shield
 } from 'lucide-react';
 import { listSFTPFiles, syncRemoteToLocal, syncLocalToRemote, uploadSFTPFile, downloadSFTPFile, deleteRemoteFile } from '../services/sshService';
 import { listLocalWorkspace, deleteLocalFile, downloadLocalFileToBrowser, uploadFileToLocal, pickLocalDirectory, listDirectoryContents } from '../services/localFilesService';
 import { cn } from '../lib/utils';
+import { AppLogo } from './AppLogo';
 import { motion, AnimatePresence } from 'motion/react';
 import { Terminal as TerminalInstance } from 'xterm';
 import { FitAddon } from 'xterm-addon-fit';
@@ -629,8 +630,8 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/80 drag-region">
           <div className="flex items-center gap-4 no-drag">
-            <div className="w-12 h-12 bg-white rounded-xl flex items-center justify-center shadow-lg shadow-blue-200 border border-slate-100 overflow-hidden">
-              <img src="/icon.svg" alt="App Icon" className="w-8 h-8" referrerPolicy="no-referrer" />
+            <div className="w-12 h-12 bg-white rounded-xl flex items-center justify-center shadow-lg shadow-blue-200 border border-slate-100 overflow-hidden text-white">
+              <AppLogo className="w-8 h-8" />
             </div>
             <div>
               <h2 className="text-xl font-bold text-slate-800 tracking-tight">{item.title}</h2>

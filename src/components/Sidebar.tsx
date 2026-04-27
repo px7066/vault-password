@@ -3,6 +3,8 @@ import { Category, PasswordItem } from '../types.ts';
 import { Globe, Server, Database, Shield, LogOut, Star } from 'lucide-react';
 import { cn } from '../lib/utils.ts';
 
+import { AppLogo } from './AppLogo';
+
 interface SidebarProps {
   items: PasswordItem[];
   activeCategory: Category | 'all' | 'favorites';
@@ -31,8 +33,8 @@ export default function Sidebar({ items, activeCategory, onChangeCategory, onLoc
   return (
     <aside className="w-[240px] bg-slate-50 border-r border-slate-200 flex flex-col select-none">
       <div className="p-6 border-b border-slate-200 flex items-center gap-2 drag-region">
-        <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 shadow-sm flex items-center justify-center overflow-hidden no-drag">
-          <img src="/icon.svg" alt="Logo" className="w-6 h-6" referrerPolicy="no-referrer" />
+        <div className="w-8 h-8 rounded-lg bg-white shadow-sm flex items-center justify-center overflow-hidden no-drag">
+          <AppLogo className="w-6 h-6" />
         </div>
         <span className="font-bold text-[18px] text-blue-600 tracking-tight">VaultMaster</span>
       </div>

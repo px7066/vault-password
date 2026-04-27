@@ -12,12 +12,11 @@ import { createServer } from 'http';
 const app = express();
 const httpServer = createServer(app);
 const port = 3000;
-const upload = multer({ dest: 'temp_uploads/' });
-
-// Ensure temp_uploads exists (backup)
-if (!fs.existsSync('temp_uploads')) {
-  fs.mkdirSync('temp_uploads');
+const tempUploadsDir = path.join(os.tmpdir(), 'vaultmaster_uploads');
+if (!fs.existsSync(tempUploadsDir)) {
+  fs.mkdirSync(tempUploadsDir, { recursive: true });
 }
+const upload = multer({ dest: tempUploadsDir });
 
 // Helper to get local workspace path
 const getLocalWorkspacePath = () => {
@@ -25,7 +24,7 @@ const getLocalWorkspacePath = () => {
   if (fs.existsSync(desktopPath)) {
     return desktopPath;
   }
-  return path.join(process.cwd(), 'temp_uploads');
+  return tempUploadsDir;
 };
 
 app.use(cors());
