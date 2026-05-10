@@ -1,26 +1,36 @@
-export const listLocalWorkspace = async () => {
-  const response = await fetch('/api/local/list');
+function getApiUrl(path: string) {
+  const isFile = window.location.protocol === 'file:';
+  const base = isFile ? 'http://localhost:46310' : '';
+  return `${base}${path}`;
+}
+
+export const listLocalWorkspace = async (subPath: string = '') => {
+  const url = subPath ? `/api/local/list?path=${encodeURIComponent(subPath)}` : '/api/local/list';
+  const response = await fetch(getApiUrl(url));
   return response.json();
 };
 
-export const deleteLocalFile = async (fileName: string) => {
-  const response = await fetch(`/api/local/delete/${fileName}`, { method: 'DELETE' });
+export const deleteLocalFile = async (baseName: string, subPath: string = '') => {
+  const url = subPath ? `/api/local/delete/${encodeURIComponent(baseName)}?path=${encodeURIComponent(subPath)}` : `/api/local/delete/${encodeURIComponent(baseName)}`;
+  const response = await fetch(getApiUrl(url), { method: 'DELETE' });
   return response.json();
 };
 
-export const downloadLocalFileToBrowser = (fileName: string) => {
+export const downloadLocalFileToBrowser = (baseName: string, subPath: string = '') => {
   const a = document.createElement('a');
-  a.href = `/api/local/download/${fileName}`;
-  a.download = fileName;
+  const url = subPath ? `/api/local/download/${encodeURIComponent(baseName)}?path=${encodeURIComponent(subPath)}` : `/api/local/download/${encodeURIComponent(baseName)}`;
+  a.href = getApiUrl(url);
+  a.download = baseName;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
 };
 
-export const uploadFileToLocal = async (file: File) => {
+export const uploadFileToLocal = async (file: File, subPath: string = '') => {
   const formData = new FormData();
   formData.append('file', file);
-  const response = await fetch('/api/local/upload', {
+  if (subPath) formData.append('path', subPath);
+  const response = await fetch(getApiUrl('/api/local/upload'), {
     method: 'POST',
     body: formData,
   });

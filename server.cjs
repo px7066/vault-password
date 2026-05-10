@@ -4,6 +4,10 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
     for (let key of __getOwnPropNames(from))
@@ -20,10 +24,15 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
   mod
 ));
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
 // server.ts
+var server_exports = {};
+__export(server_exports, {
+  startServer: () => startServer
+});
+module.exports = __toCommonJS(server_exports);
 var import_express = __toESM(require("express"), 1);
-var import_vite = require("vite");
 var import_path = __toESM(require("path"), 1);
 var import_ssh2 = require("ssh2");
 var import_multer = __toESM(require("multer"), 1);
@@ -34,7 +43,6 @@ var import_ws = require("ws");
 var import_http = require("http");
 var app = (0, import_express.default)();
 var httpServer = (0, import_http.createServer)(app);
-var port = 3e3;
 var tempUploadsDir = import_path.default.join(import_os.default.tmpdir(), "vaultmaster_uploads");
 if (!import_fs.default.existsSync(tempUploadsDir)) {
   import_fs.default.mkdirSync(tempUploadsDir, { recursive: true });
@@ -47,34 +55,56 @@ var getLocalWorkspacePath = () => {
   }
   return tempUploadsDir;
 };
+var getSafeLocalPath = (subPath) => {
+  const baseDir = getLocalWorkspacePath();
+  const safeSubPath = (subPath || ".").replace(/\\/g, "/").replace(/^\/+/, "");
+  const targetPath = import_path.default.join(baseDir, safeSubPath);
+  if (!targetPath.startsWith(baseDir)) {
+    throw new Error("Invalid path");
+  }
+  return targetPath;
+};
 app.use((0, import_cors.default)());
 app.use(import_express.default.json());
 app.post("/api/local/upload", upload.single("file"), (req, res) => {
   if (!req.file) return res.status(400).json({ success: false, error: "No file uploaded" });
-  const localDir = getLocalWorkspacePath();
-  const targetPath = import_path.default.join(localDir, req.file.originalname);
   try {
+    const localDir = getSafeLocalPath(req.body.path || "");
+    const originalName = import_path.default.basename(req.file.originalname.replace(/\\/g, "/"));
+    const targetPath = import_path.default.join(localDir, originalName);
+    import_fs.default.mkdirSync(import_path.default.dirname(targetPath), { recursive: true });
     if (import_fs.default.existsSync(targetPath)) {
       import_fs.default.unlinkSync(targetPath);
     }
     import_fs.default.renameSync(req.file.path, targetPath);
     res.json({ success: true });
   } catch (err) {
+    if (req.file) import_fs.default.unlinkSync(req.file.path);
     res.status(500).json({ success: false, error: err.message });
   }
 });
-var wss = new import_ws.WebSocketServer({ server: httpServer, path: "/ssh" });
+var wss = new import_ws.WebSocketServer({ noServer: true });
+httpServer.on("upgrade", (request, socket, head) => {
+  const url = request.url || "";
+  if (url.startsWith("/ssh")) {
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit("connection", ws, request);
+    });
+  }
+});
 wss.on("connection", (ws) => {
   let conn = null;
   let shell = null;
+  let termCols = 80;
+  let termRows = 24;
   ws.on("message", (message) => {
     const data = JSON.parse(message.toString());
     if (data.type === "init") {
-      const { host, port: port2, username, password } = data.config;
+      const { host, port, username, password } = data.config;
       conn = new import_ssh2.Client();
       conn.on("ready", () => {
         ws.send(JSON.stringify({ type: "status", data: "SSH Connection Established\r\n" }));
-        conn?.shell((err, stream) => {
+        conn?.shell({ term: "xterm-256color", cols: termCols, rows: termRows }, (err, stream) => {
           if (err) {
             ws.send(JSON.stringify({ type: "error", data: err.message }));
             return;
@@ -92,7 +122,7 @@ wss.on("connection", (ws) => {
         ws.send(JSON.stringify({ type: "error", data: err.message }));
       }).connect({
         host,
-        port: port2 || 22,
+        port: port || 22,
         username,
         password
       });
@@ -101,6 +131,8 @@ wss.on("connection", (ws) => {
         shell.write(data.data);
       }
     } else if (data.type === "resize") {
+      termRows = data.rows;
+      termCols = data.cols;
       if (shell) {
         shell.setWindow(data.rows, data.cols, 0, 0);
       }
@@ -122,9 +154,9 @@ var getSSHClient = (config) => {
   });
 };
 app.post("/api/ssh/test", async (req, res) => {
-  const { host, port: port2, username, password } = req.body;
+  const { host, port, username, password } = req.body;
   try {
-    const conn = await getSSHClient({ host, port: port2, username, password });
+    const conn = await getSSHClient({ host, port, username, password });
     conn.end();
     res.json({ success: true, message: "Connected successfully" });
   } catch (err) {
@@ -132,9 +164,9 @@ app.post("/api/ssh/test", async (req, res) => {
   }
 });
 app.post("/api/ssh/exec", async (req, res) => {
-  const { host, port: port2, username, password, command } = req.body;
+  const { host, port, username, password, command } = req.body;
   try {
-    const conn = await getSSHClient({ host, port: port2, username, password });
+    const conn = await getSSHClient({ host, port, username, password });
     conn.exec(command, (err, stream) => {
       if (err) {
         conn.end();
@@ -157,7 +189,7 @@ app.post("/api/ssh/exec", async (req, res) => {
 });
 app.get("/api/local/list", (req, res) => {
   try {
-    const localDir = getLocalWorkspacePath();
+    const localDir = getSafeLocalPath(req.query.path || "");
     if (!import_fs.default.existsSync(localDir)) {
       return res.json({ success: true, list: [] });
     }
@@ -176,18 +208,22 @@ app.get("/api/local/list", (req, res) => {
   }
 });
 app.get("/api/local/download/:name", (req, res) => {
-  const localDir = getLocalWorkspacePath();
-  const filePath = import_path.default.join(localDir, req.params.name);
-  if (import_fs.default.existsSync(filePath)) {
-    res.download(filePath);
-  } else {
-    res.status(404).send("File not found");
+  try {
+    const localDir = getSafeLocalPath(req.query.path || "");
+    const filePath = import_path.default.join(localDir, req.params.name);
+    if (import_fs.default.existsSync(filePath)) {
+      res.download(filePath);
+    } else {
+      res.status(404).send("File not found");
+    }
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 app.delete("/api/local/delete/:name", (req, res) => {
-  const localDir = getLocalWorkspacePath();
-  const filePath = import_path.default.join(localDir, req.params.name);
   try {
+    const localDir = getSafeLocalPath(req.query.path || "");
+    const filePath = import_path.default.join(localDir, req.params.name);
     if (import_fs.default.existsSync(filePath)) {
       if (import_fs.default.statSync(filePath).isDirectory()) {
         import_fs.default.rmdirSync(filePath, { recursive: true });
@@ -203,9 +239,9 @@ app.delete("/api/local/delete/:name", (req, res) => {
   }
 });
 app.post("/api/sftp/list", async (req, res) => {
-  const { host, port: port2, username, password, path: remotePath } = req.body;
+  const { host, port, username, password, path: remotePath } = req.body;
   try {
-    const conn = await getSSHClient({ host, port: port2, username, password });
+    const conn = await getSSHClient({ host, port, username, password });
     conn.sftp((err, sftp) => {
       if (err) {
         conn.end();
@@ -222,14 +258,14 @@ app.post("/api/sftp/list", async (req, res) => {
   }
 });
 app.get("/api/sftp/drag-download", async (req, res) => {
-  const { host, port: port2, username, password, path: remotePath } = req.query;
+  const { host, port, username, password, path: remotePath } = req.query;
   if (!host || !username || !remotePath) {
     return res.status(400).send("Missing parameters");
   }
   try {
     const conn = await getSSHClient({
       host,
-      port: parseInt(port2, 10),
+      port: parseInt(port, 10),
       username,
       password
     });
@@ -238,7 +274,7 @@ app.get("/api/sftp/drag-download", async (req, res) => {
         conn.end();
         return res.status(500).send(err.message);
       }
-      const fileName = import_path.default.basename(remotePath);
+      const fileName = import_path.default.posix.basename(remotePath);
       res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
       const readStream = sftp.createReadStream(remotePath);
       readStream.on("error", (err2) => {
@@ -262,15 +298,15 @@ app.get("/api/sftp/drag-download", async (req, res) => {
   }
 });
 app.post("/api/sftp/download", async (req, res) => {
-  const { host, port: port2, username, password, path: remotePath, offset } = req.body;
+  const { host, port, username, password, path: remotePath, offset } = req.body;
   try {
-    const conn = await getSSHClient({ host, port: port2, username, password });
+    const conn = await getSSHClient({ host, port, username, password });
     conn.sftp((err, sftp) => {
       if (err) {
         conn.end();
         return res.status(500).json({ success: false, error: err.message });
       }
-      const fileName = import_path.default.basename(remotePath);
+      const fileName = import_path.default.posix.basename(remotePath);
       const startOffset = parseInt(offset, 10) || 0;
       sftp.stat(remotePath, (err2, stats) => {
         if (!err2 && stats) {
@@ -312,20 +348,32 @@ app.post("/api/sftp/download", async (req, res) => {
   }
 });
 app.post("/api/sftp/upload", upload.single("file"), async (req, res) => {
-  const { host, port: port2, username, password, remotePath, offset } = req.body;
+  const { host, port, username, password, remotePath, offset } = req.body;
   const file = req.file;
   if (!file) {
     return res.status(400).json({ success: false, error: "No file uploaded" });
   }
   try {
-    const conn = await getSSHClient({ host, port: port2, username, password });
+    const conn = await getSSHClient({ host, port, username, password });
+    const safeOrigName = file.originalname.replace(/\\/g, "/");
+    const destName = import_path.default.posix.basename(safeOrigName);
+    const posixRemotePath = (remotePath || ".").replace(/\\/g, "/");
+    const dest = import_path.default.posix.join(posixRemotePath, destName);
+    const destDir = import_path.default.posix.dirname(dest);
+    await new Promise((resolve, reject) => {
+      conn.exec(`mkdir -p "${destDir}"`, (err, stream) => {
+        if (err) return reject(err);
+        stream.on("close", () => resolve()).on("data", () => {
+        }).stderr.on("data", () => {
+        });
+      });
+    });
     conn.sftp((err, sftp) => {
       if (err) {
         conn.end();
         import_fs.default.unlinkSync(file.path);
         return res.status(500).json({ success: false, error: err.message });
       }
-      const dest = import_path.default.join(remotePath || ".", file.originalname);
       const startOffset = parseInt(offset, 10) || 0;
       if (startOffset > 0) {
         const readStream = import_fs.default.createReadStream(file.path);
@@ -356,16 +404,16 @@ app.post("/api/sftp/upload", upload.single("file"), async (req, res) => {
   }
 });
 app.post("/api/sftp/sync-remote-to-local", async (req, res) => {
-  const { host, port: port2, username, password, remotePath, offset } = req.body;
+  const { host, port, username, password, remotePath, offset, localPath: subPath } = req.body;
   try {
-    const conn = await getSSHClient({ host, port: port2, username, password });
+    const conn = await getSSHClient({ host, port, username, password });
     conn.sftp((err, sftp) => {
       if (err) {
         conn.end();
         return res.status(500).json({ success: false, error: err.message });
       }
-      const fileName = import_path.default.basename(remotePath);
-      const localDir = getLocalWorkspacePath();
+      const fileName = import_path.default.posix.basename(remotePath);
+      const localDir = getSafeLocalPath(subPath || "");
       const localPath = import_path.default.join(localDir, fileName);
       const startOffset = parseInt(offset, 10) || 0;
       if (startOffset > 0) {
@@ -410,20 +458,32 @@ app.post("/api/sftp/sync-remote-to-local", async (req, res) => {
   }
 });
 app.post("/api/sftp/sync-local-to-remote", async (req, res) => {
-  const { host, port: port2, username, password, fileName, remotePath: remoteDir, offset } = req.body;
+  const { host, port, username, password, fileName, remotePath: remoteDir, offset, localPath: subPath } = req.body;
   try {
-    const localDir = getLocalWorkspacePath();
+    const localDir = getSafeLocalPath(subPath || "");
     const localPath = import_path.default.join(localDir, fileName);
     if (!import_fs.default.existsSync(localPath)) {
       return res.status(404).json({ success: false, error: "Local file not found" });
     }
-    const conn = await getSSHClient({ host, port: port2, username, password });
+    const conn = await getSSHClient({ host, port, username, password });
+    const safeName = fileName.replace(/\\/g, "/");
+    const destName = import_path.default.posix.basename(safeName);
+    const posixRemotePath = (remoteDir || ".").replace(/\\/g, "/");
+    const remotePath = import_path.default.posix.join(posixRemotePath, destName);
+    const destDir = import_path.default.posix.dirname(remotePath);
+    await new Promise((resolve, reject) => {
+      conn.exec(`mkdir -p "${destDir}"`, (err, stream) => {
+        if (err) return reject(err);
+        stream.on("close", () => resolve()).on("data", () => {
+        }).stderr.on("data", () => {
+        });
+      });
+    });
     conn.sftp((err, sftp) => {
       if (err) {
         conn.end();
         return res.status(500).json({ success: false, error: err.message });
       }
-      const remotePath = import_path.default.join(remoteDir || ".", fileName);
       const startOffset = parseInt(offset, 10) || 0;
       if (startOffset > 0) {
         const readStream = import_fs.default.createReadStream(localPath, { start: startOffset });
@@ -459,9 +519,9 @@ app.post("/api/sftp/sync-local-to-remote", async (req, res) => {
   }
 });
 app.delete("/api/sftp/delete", async (req, res) => {
-  const { host, port: port2, username, password, remotePath } = req.body;
+  const { host, port, username, password, remotePath } = req.body;
   try {
-    const conn = await getSSHClient({ host, port: port2, username, password });
+    const conn = await getSSHClient({ host, port, username, password });
     conn.sftp((err, sftp) => {
       if (err) {
         conn.end();
@@ -484,21 +544,55 @@ app.delete("/api/sftp/delete", async (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
-async function start() {
-  if (process.env.NODE_ENV !== "production") {
-    const vite = await (0, import_vite.createServer)({
-      server: { middlewareMode: true },
-      appType: "spa"
-    });
-    app.use(vite.middlewares);
-  } else {
-    app.use(import_express.default.static(import_path.default.join(__dirname, "dist")));
-    app.get("*", (req, res) => {
-      res.sendFile(import_path.default.join(__dirname, "dist", "index.html"));
-    });
-  }
-  httpServer.listen(port, "0.0.0.0", () => {
-    console.log(`Server running at http://0.0.0.0:${port}`);
+function startServer() {
+  return new Promise(async (resolve, reject) => {
+    try {
+      if (process.env.NODE_ENV !== "production") {
+        const { createServer: createViteServer } = await import("vite");
+        const vite = await createViteServer({
+          server: { middlewareMode: true },
+          appType: "spa"
+        });
+        app.use(vite.middlewares);
+      } else {
+        app.use(import_express.default.static(import_path.default.join(__dirname, "dist")));
+        app.get("*", (req, res) => {
+          res.sendFile(import_path.default.join(__dirname, "dist", "index.html"));
+        });
+      }
+      const defaultPort = process.versions.electron ? "46310" : "3000";
+      const initialPort = parseInt(process.env.APP_PORT || defaultPort, 10);
+      const server = httpServer.listen(initialPort, "0.0.0.0", () => {
+        const addr = server.address();
+        const actualPort = typeof addr === "string" ? initialPort : addr?.port || initialPort;
+        console.log(`Server running at http://0.0.0.0:${actualPort}`);
+        resolve(actualPort);
+      });
+      server.on("error", (e) => {
+        if (e.code === "EADDRINUSE") {
+          console.log(`Port ${initialPort} in use, retrying with random port...`);
+          server.close();
+          const retryServer = httpServer.listen(0, "0.0.0.0", () => {
+            const addr = retryServer.address();
+            const actualPort = typeof addr === "string" ? 0 : addr?.port || 0;
+            console.log(`Server running at http://0.0.0.0:${actualPort}`);
+            resolve(actualPort);
+          });
+          retryServer.on("error", reject);
+        } else {
+          reject(e);
+        }
+      });
+    } catch (e) {
+      reject(e);
+    }
   });
 }
-start();
+var isMain = process.argv[1] && (process.argv[1].endsWith("server.ts") || process.argv[1].endsWith("server.cjs"));
+if (isMain || !process.env.NODE_ENV || process.env.NODE_ENV === "development") {
+  startServer().catch(console.error);
+}
+// Annotate the CommonJS export names for ESM import in node:
+0 && (module.exports = {
+  startServer
+});

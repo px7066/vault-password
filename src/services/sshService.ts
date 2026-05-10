@@ -1,3 +1,9 @@
+function getApiUrl(path: string) {
+  const isFile = window.location.protocol === 'file:';
+  const base = isFile ? 'http://localhost:46310' : '';
+  return `${base}${path}`;
+}
+
 export interface ServerConfig {
   host: string;
   port?: number;
@@ -6,7 +12,7 @@ export interface ServerConfig {
 }
 
 export const testSSHConnection = async (config: ServerConfig) => {
-  const response = await fetch('/api/ssh/test', {
+  const response = await fetch(getApiUrl('/api/ssh/test'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(config),
@@ -15,7 +21,7 @@ export const testSSHConnection = async (config: ServerConfig) => {
 };
 
 export const executeSSHCommand = async (config: ServerConfig, command: string) => {
-  const response = await fetch('/api/ssh/exec', {
+  const response = await fetch(getApiUrl('/api/ssh/exec'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...config, command }),
@@ -24,7 +30,7 @@ export const executeSSHCommand = async (config: ServerConfig, command: string) =
 };
 
 export const listSFTPFiles = async (config: ServerConfig, path?: string) => {
-  const response = await fetch('/api/sftp/list', {
+  const response = await fetch(getApiUrl('/api/sftp/list'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...config, path }),
@@ -33,7 +39,7 @@ export const listSFTPFiles = async (config: ServerConfig, path?: string) => {
 };
 
 export const downloadSFTPFile = async (config: ServerConfig, remotePath: string) => {
-  const response = await fetch('/api/sftp/download', {
+  const response = await fetch(getApiUrl('/api/sftp/download'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...config, path: remotePath }),
@@ -61,7 +67,7 @@ export const uploadSFTPFile = async (config: ServerConfig, file: File, remotePat
   formData.append('password', config.password || '');
   if (remotePath) formData.append('remotePath', remotePath);
 
-  const response = await fetch('/api/sftp/upload', {
+  const response = await fetch(getApiUrl('/api/sftp/upload'), {
     method: 'POST',
     body: formData,
   });
@@ -69,7 +75,7 @@ export const uploadSFTPFile = async (config: ServerConfig, file: File, remotePat
 };
 
 export const deleteRemoteFile = async (config: ServerConfig, remotePath: string) => {
-  const response = await fetch('/api/sftp/delete', {
+  const response = await fetch(getApiUrl('/api/sftp/delete'), {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...config, remotePath }),
@@ -77,20 +83,20 @@ export const deleteRemoteFile = async (config: ServerConfig, remotePath: string)
   return response.json();
 };
 
-export const syncRemoteToLocal = async (config: ServerConfig, remotePath: string) => {
-  const response = await fetch('/api/sftp/sync-remote-to-local', {
+export const syncRemoteToLocal = async (config: ServerConfig, remotePath: string, localPath: string = '') => {
+  const response = await fetch(getApiUrl('/api/sftp/sync-remote-to-local'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...config, remotePath }),
+    body: JSON.stringify({ ...config, remotePath, localPath }),
   });
   return response.json();
 };
 
-export const syncLocalToRemote = async (config: ServerConfig, localFileName: string, remoteDir?: string) => {
-  const response = await fetch('/api/sftp/sync-local-to-remote', {
+export const syncLocalToRemote = async (config: ServerConfig, localFileName: string, remoteDir?: string, localPath: string = '') => {
+  const response = await fetch(getApiUrl('/api/sftp/sync-local-to-remote'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...config, localFileName, remoteDir }),
+    body: JSON.stringify({ ...config, fileName: localFileName, remotePath: remoteDir, localPath }),
   });
   return response.json();
 };

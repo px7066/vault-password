@@ -12,6 +12,7 @@ import { cn } from '../lib/utils';
 import { AppLogo } from './AppLogo';
 import { motion, AnimatePresence } from 'motion/react';
 import { Terminal as TerminalInstance } from 'xterm';
+import 'xterm/css/xterm.css';
 import { FitAddon } from 'xterm-addon-fit';
 
 interface ServerManagementModalProps {
@@ -37,7 +38,9 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
   const [activeTab, setActiveTab] = useState<'ssh' | 'sftp'>('ssh');
   // Local mode: 'workspace' (server-side Desktop) or 'browser' (client-side folder)
   const [localMode, setLocalMode] = useState<'workspace' | 'browser'>('workspace');
+  const [localWorkspaceDir, setLocalWorkspaceDir] = useState<string>('');
   const [browserDirHandle, setBrowserDirHandle] = useState<any>(null);
+  const [browserDirHistory, setBrowserDirHistory] = useState<any[]>([]);
   
   const [loadingRemote, setLoadingRemote] = useState(false);
   
@@ -53,6 +56,7 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
   const [localFiles, setLocalFiles] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const remoteFileInputRef = useRef<HTMLInputElement>(null);
 
   // Transfers tracking
   const [transfers, setTransfers] = useState<Transfer[]>([]);
@@ -155,11 +159,13 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
       resizeObserver.observe(terminalRef.current);
 
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const socket = new WebSocket(`${protocol}//${window.location.host}/ssh`);
+      const host = window.location.host || 'localhost:46310';
+      const socket = new WebSocket(`${protocol}//${host}/ssh`);
       socketRef.current = socket;
 
       socket.onopen = () => {
         socket.send(JSON.stringify({ type: 'init', config: serverConfig }));
+        socket.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
       };
 
       socket.onmessage = (ev) => {
@@ -179,8 +185,49 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
         }
       });
 
+      term.onResize(({ cols, rows }) => {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: 'resize', cols, rows }));
+        }
+      });
+
+      term.onSelectionChange(() => {
+        if (term.hasSelection()) {
+          const selection = term.getSelection();
+          navigator.clipboard.writeText(selection).catch(console.error);
+        }
+      });
+
+      const handleContextMenu = async (e: MouseEvent) => {
+        e.preventDefault();
+        try {
+          const text = await navigator.clipboard.readText();
+          if (socket.readyState === WebSocket.OPEN && text) {
+            socket.send(JSON.stringify({ type: 'input', data: text }));
+          }
+        } catch (err) {
+          console.error('Failed to read clipboard: ', err);
+        }
+      };
+      
+      const termEl = terminalRef.current;
+      termEl.addEventListener('contextmenu', handleContextMenu);
+
+      term.attachCustomKeyEventHandler((arg) => {
+        if (arg.type === 'keydown') {
+          if ((arg.ctrlKey || arg.metaKey) && arg.code === 'KeyC' && term.hasSelection()) {
+            navigator.clipboard.writeText(term.getSelection());
+            term.clearSelection();
+            return false;
+          }
+          // Removed manual KeyV paste interception to avoid double pasting
+        }
+        return true;
+      });
+
       return () => {
         resizeObserver.disconnect();
+        termEl.removeEventListener('contextmenu', handleContextMenu);
       };
     }
   }, []);
@@ -207,7 +254,7 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
       fetchRemoteFiles();
       fetchLocalFiles();
     }
-  }, [activeTab, remotePath]);
+  }, [activeTab, remotePath, localWorkspaceDir]);
 
   const fetchRemoteFiles = async () => {
     setLoading(true);
@@ -230,8 +277,14 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
   const fetchLocalFiles = async () => {
     if (localMode === 'workspace') {
       try {
-        const res = await listLocalWorkspace();
-        if (res.success) setLocalFiles(res.list);
+        const res = await listLocalWorkspace(localWorkspaceDir);
+        if (res.success) {
+          setLocalFiles(res.list.sort((a: any, b: any) => {
+            if (a.isDirectory && !b.isDirectory) return -1;
+            if (!a.isDirectory && b.isDirectory) return 1;
+            return a.filename.localeCompare(b.filename);
+          }));
+        }
       } catch (e) {
         console.error("Local fetch error:", e);
       }
@@ -252,11 +305,40 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
     try {
       const handle = await pickLocalDirectory();
       setBrowserDirHandle(handle);
+      setBrowserDirHistory([]);
       setLocalMode('browser');
       const files = await listDirectoryContents(handle);
-      setLocalFiles(files);
+      setLocalFiles(files.sort((a, b) => {
+        if (a.isDirectory && !b.isDirectory) return -1;
+        if (!a.isDirectory && b.isDirectory) return 1;
+        return a.filename.localeCompare(b.filename);
+      }));
+    } catch (e: any) {
+      if (e.name !== 'AbortError') alert(e.message);
+    }
+  };
+
+  const navigateBrowserDir = async (dirHandle: any, isBack: boolean = false) => {
+    setLoading(true);
+    try {
+      const files = await listDirectoryContents(dirHandle);
+      if (isBack) {
+        const newHistory = [...browserDirHistory];
+        newHistory.pop();
+        setBrowserDirHistory(newHistory);
+      } else {
+        setBrowserDirHistory([...browserDirHistory, browserDirHandle]);
+      }
+      setBrowserDirHandle(dirHandle);
+      setLocalFiles(files.sort((a, b) => {
+        if (a.isDirectory && !b.isDirectory) return -1;
+        if (!a.isDirectory && b.isDirectory) return 1;
+        return a.filename.localeCompare(b.filename);
+      }));
     } catch (e: any) {
       alert(e.message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -290,7 +372,7 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
     const fullPath = remotePath === '/' ? `/${fileName}` : `${remotePath}/${fileName}`;
     try {
       if (localMode === 'workspace') {
-        const res = await axios.post('/api/sftp/sync-remote-to-local', { ...serverConfig, remotePath: fullPath, offset }, {
+        const res = await axios.post('/api/sftp/sync-remote-to-local', { ...serverConfig, remotePath: fullPath, offset, localPath: localWorkspaceDir }, {
           signal: controller.signal,
           onDownloadProgress: (progressEvent) => {
             if (progressEvent.total) {
@@ -411,7 +493,7 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
 
     try {
       if (localMode === 'workspace' && !file.name) {
-        const res = await axios.post('/api/sftp/sync-local-to-remote', { ...serverConfig, fileName, remotePath, offset }, {
+        const res = await axios.post('/api/sftp/sync-local-to-remote', { ...serverConfig, fileName, remotePath, offset, localPath: localWorkspaceDir }, {
           signal: controller.signal,
           onUploadProgress: (progressEvent) => {
             if (progressEvent.total) {
@@ -495,7 +577,7 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
     if (!file || loading) return;
     setLoading(true);
     try {
-      const res = await uploadFileToLocal(file); 
+      const res = await uploadFileToLocal(file, localWorkspaceDir); 
       if (res.success) fetchLocalFiles();
       else alert(res.error || 'Upload failed');
     } finally {
@@ -504,11 +586,23 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
     }
   };
 
+  const handleUploadToRemote = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || loading) return;
+    setLoading(true);
+    try {
+      await handleLocalToRemote(file);
+    } finally {
+      setLoading(false);
+      if (remoteFileInputRef.current) remoteFileInputRef.current.value = '';
+    }
+  };
+
   const handleDeleteLocal = async (name: string) => {
     if (confirm('Delete local temporary file?')) {
       setLoading(true);
       try {
-        await deleteLocalFile(name);
+        await deleteLocalFile(name, localWorkspaceDir);
         fetchLocalFiles();
       } finally {
         setLoading(false);
@@ -687,12 +781,18 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
                 onDragOver={handleDragOver}
                 onDrop={(e) => handleDrop(e, 'local')}
               >
-                  <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+                   <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
                     <div className="flex flex-col gap-1">
-                       <span className="text-xs font-bold text-slate-400 uppercase tracking-widest leading-none">Local: {localMode === 'workspace' ? 'Workspace' : (browserDirHandle?.name || 'Browser Folder')}</span>
+                       <span className="text-xs font-bold text-slate-400 uppercase tracking-widest leading-none truncate w-64 text-ellipsis" title={localMode === 'workspace' ? `Workspace${localWorkspaceDir ? `/${localWorkspaceDir}` : ''}` : (browserDirHandle?.name || 'Browser Folder')}>
+                         Local: {localMode === 'workspace' ? `Workspace${localWorkspaceDir ? `/${localWorkspaceDir}` : ''}` : (browserDirHandle?.name || 'Browser Folder')}
+                       </span>
                        <div className="flex items-center gap-2 mt-1">
                          <button 
-                           onClick={() => setLocalMode('workspace')}
+                           onClick={() => {
+                             setLocalMode('workspace');
+                             setLocalFiles([]);
+                             fetchLocalFiles();
+                           }}
                            className={cn("text-[10px] px-1.5 py-0.5 rounded transition-all", localMode === 'workspace' ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-500 hover:bg-slate-300")}
                          >
                            Workspace
@@ -707,18 +807,16 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
                     </div>
                     <div className="flex items-center gap-2">
                       <button onClick={fetchLocalFiles} className="p-1.5 text-slate-400 hover:text-blue-600"><RefreshCw size={14} className={loading ? "animate-spin" : ""} /></button>
-                      {localMode === 'workspace' && (
-                        <>
-                          <button 
-                            onClick={() => fileInputRef.current?.click()}
-                            disabled={loading}
-                            className="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[11px] font-bold hover:bg-slate-200 transition-all border border-slate-200 disabled:opacity-50"
-                          >
-                            Upload
-                          </button>
-                          <input type="file" ref={fileInputRef} className="hidden" onChange={handleUploadToLocal} />
-                        </>
-                      )}
+                      <div className="flex items-center gap-2">
+                        <button 
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={localMode === 'browser' && !browserDirHandle}
+                          className="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[11px] font-bold hover:bg-slate-200 transition-all border border-slate-200 disabled:opacity-50"
+                        >
+                          Upload
+                        </button>
+                        <input type="file" ref={fileInputRef} className="hidden" onChange={handleUploadToLocal} />
+                      </div>
                     </div>
                   </div>
                   <div className="flex-1 overflow-y-auto custom-scrollbar relative">
@@ -735,7 +833,37 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
                           <th className="px-5 py-3 text-right">Actions</th>
                         </tr>
                       </thead>
-                      <tbody>
+                       <tbody>
+                        {localMode === 'workspace' && localWorkspaceDir && (
+                          <tr className="border-b border-slate-50/50 hover:bg-slate-50/80 transition-colors group cursor-pointer" onClick={() => {
+                            const newDir = localWorkspaceDir.split('/').slice(0, -1).join('/');
+                            setLocalWorkspaceDir(newDir);
+                          }}>
+                            <td className="px-5 py-2.5">
+                              <div className="flex items-center gap-3">
+                                <Folder size={14} className="text-blue-400" />
+                                <span className="text-sm font-semibold text-slate-700">..</span>
+                              </div>
+                            </td>
+                            <td className="px-5 py-2.5 text-right">-</td>
+                            <td className="px-5 py-2.5 text-right"></td>
+                          </tr>
+                        )}
+                        {localMode === 'browser' && browserDirHistory.length > 0 && (
+                          <tr className="border-b border-slate-50/50 hover:bg-slate-50/80 transition-colors group cursor-pointer" onClick={() => {
+                            const parentHandle = browserDirHistory[browserDirHistory.length - 1];
+                            navigateBrowserDir(parentHandle, true);
+                          }}>
+                            <td className="px-5 py-2.5">
+                              <div className="flex items-center gap-3">
+                                <Folder size={14} className="text-blue-400" />
+                                <span className="text-sm font-semibold text-slate-700">..</span>
+                              </div>
+                            </td>
+                            <td className="px-5 py-2.5 text-right">-</td>
+                            <td className="px-5 py-2.5 text-right"></td>
+                          </tr>
+                        )}
                         {localFiles.length === 0 && !loading && (
                            <tr>
                              <td colSpan={3} className="px-5 py-10 text-center text-slate-400 text-xs italic">
@@ -748,12 +876,21 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
                             key={i} 
                             draggable={!file.isDirectory}
                             onDragStart={(e) => handleDragStart(e, file, 'local')}
-                            onContextMenu={(e) => handleContextMenu(e, file, 'local')}
-                            className="hover:bg-slate-50/80 border-b border-slate-50 group transition-colors"
+                             onContextMenu={(e) => handleContextMenu(e, file, 'local')}
+                            onClick={() => {
+                              if (file.isDirectory) {
+                                if (localMode === 'workspace') {
+                                  setLocalWorkspaceDir(localWorkspaceDir ? `${localWorkspaceDir}/${file.filename}` : file.filename);
+                                } else if (localMode === 'browser') {
+                                  navigateBrowserDir(file.handle);
+                                }
+                              }
+                            }}
+                            className={cn("border-b border-slate-50 group transition-colors", file.isDirectory ? 'cursor-pointer hover:bg-slate-50/80' : 'hover:bg-slate-50/80')}
                           >
                             <td className="px-5 py-2.5 flex items-center gap-3 max-w-[200px]">
                               {file.isDirectory ? <Folder size={16} className="text-amber-500" /> : <FileIcon size={16} className="text-slate-400" />}
-                              <span className="text-sm text-slate-600 truncate">{file.filename}</span>
+                              <span className={cn("text-sm truncate", file.isDirectory ? "text-blue-600 font-medium" : "text-slate-600")}>{file.filename}</span>
                             </td>
                             <td className="px-5 py-2.5 text-right text-[10px] font-mono text-slate-400">
                               {!file.isDirectory && formatSize(file.size)}
@@ -762,7 +899,7 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
                               {!file.isDirectory && (
                                 <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                   {localMode === 'workspace' && (
-                                    <button onClick={() => downloadLocalFileToBrowser(file.filename)} className="p-1.5 text-slate-400 hover:text-blue-600" title="Download to PC"><Download size={14} /></button>
+                                    <button onClick={() => downloadLocalFileToBrowser(file.filename, localWorkspaceDir)} className="p-1.5 text-slate-400 hover:text-blue-600" title="Download to PC"><Download size={14} /></button>
                                   )}
                                   <button onClick={() => handleLocalToRemote(file)} className="p-1.5 text-slate-400 hover:text-blue-600" title="Push to Remote"><ChevronRight size={16} /></button>
                                   {localMode === 'workspace' && (
@@ -789,7 +926,17 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
                       <span className="text-xs font-bold text-slate-400 uppercase tracking-widest whitespace-nowrap">Remote:</span>
                       <span className="text-[11px] font-mono text-blue-600 bg-blue-50 px-2 py-0.5 rounded truncate">{remotePath}</span>
                     </div>
-                    <button onClick={fetchRemoteFiles} className="p-1.5 text-slate-400 hover:text-blue-600"><RefreshCw size={14} className={loading ? "animate-spin" : ""} /></button>
+                    <div className="flex items-center gap-2">
+                      <button onClick={fetchRemoteFiles} className="p-1.5 text-slate-400 hover:text-blue-600"><RefreshCw size={14} className={loading ? "animate-spin" : ""} /></button>
+                      <button 
+                        onClick={() => remoteFileInputRef.current?.click()}
+                        disabled={loading}
+                        className="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[11px] font-bold hover:bg-slate-200 transition-all border border-slate-200 disabled:opacity-50"
+                      >
+                        Upload
+                      </button>
+                      <input type="file" ref={remoteFileInputRef} className="hidden" onChange={handleUploadToRemote} />
+                    </div>
                   </div>
                   <div className="flex-1 overflow-y-auto custom-scrollbar relative">
                     {loading && (
@@ -949,7 +1096,7 @@ export default function ServerManagementModal({ item, onClose }: ServerManagemen
                   </button>
                   {localMode === 'workspace' && (
                     <button 
-                      onClick={() => { downloadLocalFileToBrowser(contextMenu.file.filename); closeContextMenu(); }}
+                      onClick={() => { downloadLocalFileToBrowser(contextMenu.file.filename, localWorkspaceDir); closeContextMenu(); }}
                       className="w-full text-left px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2"
                     >
                       <Download size={14} /> Download

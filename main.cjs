@@ -38,13 +38,17 @@ function createWindow() {
     // Start the bundled express server
     try {
       process.env.NODE_ENV = 'production';
-      require('./server.cjs');
-      // Give it a moment to start, then load
-      setTimeout(() => {
-        mainWindow.loadURL('http://localhost:3000');
-      }, 500);
+      const { startServer } = require('./server.cjs');
+      startServer()
+        .then((port) => {
+          mainWindow.loadURL('http://localhost:' + port);
+        })
+        .catch(e => {
+          console.error('Failed to start server:', e);
+          mainWindow.loadFile(path.join(__dirname, 'dist', 'index.html'));
+        });
     } catch (e) {
-      console.error('Failed to start server:', e);
+      console.error('Failed to require server:', e);
       mainWindow.loadFile(path.join(__dirname, 'dist', 'index.html'));
     }
   }
