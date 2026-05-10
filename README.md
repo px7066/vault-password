@@ -2,15 +2,15 @@
 
 一个安全的密码管理和 SSH 连接桌面应用。
 
-![密码管理界面](img/first.png)
+![密码管理界面](img/first.jpg)
 
-![新增界面](img/second.png)
+![新增界面](img/second.jpg)
 
-![SSH连接界面](img/third.png)
+![SSH连接界面](img/third.jpg)
 
-![ssh连接界面](img/four.png)
+![ssh连接界面](img/four.jpg)
 
-![sftp连接界面](img/five.png)
+![sftp连接界面](img/five.jpg)
 
 ## 功能特性
 
